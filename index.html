@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>圣诞树 · 光</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#05070f;overflow:hidden;
+    -webkit-tap-highlight-color:transparent;}
+  #stage{position:fixed;inset:0;}
+  canvas{display:block;width:100%;height:100%;}
+  #bar{
+    position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 16px);
+    display:flex;gap:10px;justify-content:center;z-index:5;
+  }
+  .btn{
+    font:500 13px/1 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+    color:#dfe8ff;background:rgba(255,255,255,.07);
+    border:1px solid rgba(255,255,255,.16);border-radius:999px;
+    padding:9px 16px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+    letter-spacing:.06em;cursor:pointer;transition:background .3s,color .3s;
+  }
+  .btn:active{background:rgba(255,255,255,.16);}
+  .btn.on{background:rgba(255,150,200,.22);border-color:rgba(255,150,200,.5);color:#ffd9ec;}
+  #gift{
+    position:fixed;left:0;right:0;top:calc(env(safe-area-inset-top,0px) + 26px);
+    text-align:center;z-index:5;pointer-events:none;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+    opacity:0;transition:opacity 2.4s ease;
+  }
+  #gift.show{opacity:1;}
+  #gift .l1{
+    font-size:11px;letter-spacing:.42em;color:rgba(255,196,224,.62);
+    margin-bottom:12px;
+  }
+  #gift .l2{
+    font-size:19px;letter-spacing:.22em;color:rgba(240,246,255,.92);
+    text-shadow:0 0 22px rgba(180,215,255,.55);
+    font-weight:300;
+  }
+  #gift .l3{
+    margin-top:14px;font-size:11px;letter-spacing:.3em;color:rgba(200,220,255,.42);
+  }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+<div id="gift">
+  <div class="l1">MERRY CHRISTMAS</div>
+  <div class="l2">圣诞快乐</div>
+  <div class="l3">愿你所愿皆所得</div>
+</div>
+<div id="bar">
+  <div class="btn on" id="b1">冷白</div>
+  <div class="btn" id="b2">粉</div>
+  <div class="btn" id="b3">金色</div>
+  <div class="btn" id="b4">重来</div>
+</div>
+<script>
+(function(){
+  const cv = document.getElementById('c');
+  const ctx = cv.getContext('2d');
+  let W=0,H=0,DPR=1;
+
+  const SCHEMES = [
+    {name:'冷白', tree:[168,208,255], ring:[255,150,205]},
+    {name:'粉',   tree:[255,158,206], ring:[255,128,178]},
+    {name:'金',   tree:[255,214,150], ring:[255,150,205]}
+  ];
+  let scheme = SCHEMES[0];
+
+  function resize(){
+    DPR = Math.min(window.devicePixelRatio||1, 2.5);
+    W = cv.clientWidth; H = cv.clientHeight;
+    cv.width = Math.floor(W*DPR); cv.height = Math.floor(H*DPR);
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+  window.addEventListener('resize', resize);
+
+  // ---------- 树体光点 ----------
+  const TREE_COUNT = 3400;
+  const tree = [];
+  for(let i=0;i<TREE_COUNT;i++){
+    const t = Math.pow(Math.random(), 0.70);
+    const y = 1 - t;
+    const radius = t * 0.92;
+    const spiral = t * 30 * Math.PI;
+    const jitter = (Math.random()-0.5) * 0.13;
+    const ang = spiral + jitter * Math.PI * 2;
+    tree.push({
+      r: radius * (0.90 + Math.random()*0.20),
+      a: ang,
+      y: y,
+      s: 0.35 + Math.random()*0.95,
+      ph: Math.random()*Math.PI*2,
+      sp: 0.4 + Math.random()*1.1,
+      // 入场：从场外飞来的起点
+      sx: (Math.random()-0.5) * 2.6,
+      sy: (Math.random()-0.5) * 2.2,
+      delay: Math.random()*0.75,
+      dur: 0.5 + Math.random()*0.8
+    });
+  }
+
+  // 飘散星尘（比之前多）
+  const DUST = 420;
+  const dust = [];
+  for(let i=0;i<DUST;i++){
+    dust.push({
+      x: Math.random(), y: Math.random(),
+      s: 0.3 + Math.random()*1.0,
+      ph: Math.random()*Math.PI*2,
+      sp: 0.15 + Math.random()*0.4,
+      vy: 0.004 + Math.random()*0.012
+    });
+  }
+
+  // 入场时从外面飞进来的散点
+  const FLY = 900;
+  const flies = [];
+  for(let i=0;i<FLY;i++){
+    flies.push({
+      sx: (Math.random()-0.5)*2.8,
+      sy: (Math.random()-0.5)*2.4,
+      delay: Math.random()*0.9,
+      dur: 0.6 + Math.random()*0.9,
+      s: 0.4 + Math.random()*1.1
+    });
+  }
+
+  const RINGS = 8;
+  const groundDots = [];
+  let rot = 0;
+  let last = performance.now();
+  let t0 = performance.now();
+
+  const giftEl = document.getElementById('gift');
+  setTimeout(()=>giftEl.classList.add('show'), 2200);
+
+  const easeOut = x => 1 - Math.pow(1-x, 3);
+  const easeInOut = x => x<0.5 ? 4*x*x*x : 1 - Math.pow(-2*x+2,3)/2;
+
+  function draw(now){
+    const dt = Math.min((now-last)/1000, 0.05);
+    last = now;
+    rot += dt * 0.26;
+    const intro = (now - t0)/1000;   // 入场进度秒数
+
+    // 背景
+    const g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,'#05070f');
+    g.addColorStop(0.62,'#080d1a');
+    g.addColorStop(1,'#04060c');
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,W,H);
+
+    const cx = W*0.5;
+    const baseY = H*0.80;
+    const treeH = Math.min(H*0.60, W*0.98);
+    const treeW = treeH*0.46;
+    const tilt = 0.32;
+    const persp = treeW;
+    const [tr,tg,tb] = scheme.tree;
+    const [rr,rg,rb] = scheme.ring;
+
+    // 远处树影
+    ctx.save();
+    ctx.fillStyle = 'rgba(11,20,35,0.9)';
+    const horizon = baseY;
+    for(let i=0;i<11;i++){
+      const bx = (i/10)*W + Math.sin(i*2.1)*W*0.02;
+      const bh = H*(0.09 + ((i*37)%13)/13*0.13);
+      ctx.beginPath();
+      ctx.moveTo(bx - bh*0.22, horizon);
+      ctx.lineTo(bx, horizon - bh);
+      ctx.lineTo(bx + bh*0.22, horizon);
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
+
+    // 地面涟漪光环
+    ctx.save();
+    for(let i=RINGS;i>=0;i--){
+      const p = (now*0.00015 + i/RINGS) % 1;
+      const rad = treeW*0.5 + p*treeW*2.3;
+      const alpha = (1-p) * 0.30 * (0.4 + 0.6*Math.sin(now*0.001 + i));
+      ctx.beginPath();
+      ctx.ellipse(cx, baseY + treeH*0.02, rad, rad*tilt, 0, 0, Math.PI*2);
+      ctx.strokeStyle = `rgba(${rr},${rg},${rb},${Math.max(alpha,0)})`;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 绕着整棵树往上盘的螺旋（另一种颜色，粉色）
+    const haloIn = Math.max(0, Math.min(1, (intro - 1.2)/1.4));
+    if(haloIn > 0){
+      ctx.save();
+      ctx.lineCap = 'round';
+      const BANDS = 1;
+      const TURNS = 5.2;              // 从顶到底绕几圈
+      const OUT = 1.06;               // 贴着树身外侧一点
+      const helixAt = (k, spin) => {
+        const t = k;                                  // 0 顶 1 底
+        const rad = t * 0.92 * persp * OUT + 3;
+        const ang = t * TURNS * Math.PI * 2 + spin;
+        const depth = Math.sin(ang);
+        // 贴着树身轮廓绕：只左右鼓，纵向只随高度下降
+        return {
+          x: cx + Math.cos(ang) * rad,
+          y: baseY - (1 - t) * treeH,
+          depth: depth
+        };
+      };
+      for(let b=0;b<BANDS;b++){
+        const phase = b * Math.PI;
+        const spin = rot * 0.9 + phase;
+        const points = 260;
+        // 螺旋线
+        for(let i=0;i<points;i++){
+          const k1 = i/points, k2 = (i+1)/points;
+          const s1 = helixAt(k1, spin);
+          const s2 = helixAt(k2, spin);
+          const near = 0.55 + 0.45*((s1.depth+1)/2);
+          const flick = 0.45 + 0.55*Math.pow(0.5+0.5*Math.sin(now*0.004 + k1*14), 1.5);
+          const alpha = 0.85 * near * haloIn * flick;
+          // 外层光晕
+          ctx.beginPath();
+          ctx.moveTo(s1.x, s1.y);
+          ctx.lineTo(s2.x, s2.y);
+          ctx.strokeStyle = `rgba(${rr},${rg},${rb},${Math.max(alpha*0.18,0)})`;
+          ctx.lineWidth = 7.5;
+          ctx.stroke();
+          // 主光线
+          ctx.beginPath();
+          ctx.moveTo(s1.x, s1.y);
+          ctx.lineTo(s2.x, s2.y);
+          ctx.strokeStyle = `rgba(255,225,242,${Math.max(alpha,0)})`;
+          ctx.lineWidth = 2.4;
+          ctx.stroke();
+        }
+        // 螺旋上的亮点
+        for(let i=0;i<70;i++){
+          const k = i/70;
+          const s = helixAt(k, spin);
+          const near = 0.4 + 0.6*((s.depth+1)/2);
+          const tw = 0.5 + 0.5*Math.sin(now*0.003 + i*0.9 + b*2);
+          const alpha = 0.62 * near * tw * haloIn;
+          ctx.beginPath();
+          ctx.fillStyle = `rgba(255,214,238,${Math.max(alpha,0)})`;
+          ctx.arc(s.x, s.y, 1.6, 0, Math.PI*2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.fillStyle = `rgba(${rr},${rg},${rb},${Math.max(alpha*0.18,0)})`;
+          ctx.arc(s.x, s.y, 5.0, 0, Math.PI*2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    // 树身光点（带入场汇聚）
+    for(let i=0;i<tree.length;i++){
+      const p = tree[i];
+      const ang = p.a + rot;
+      const sx = Math.cos(ang) * p.r;
+      const depth = Math.sin(ang) * p.r;
+      const tx = cx + sx * persp;
+      const ty = baseY - p.y * treeH + depth * persp * tilt;
+
+      // 入场插值：从场外飞到树上的位置
+      let k = (intro - p.delay) / p.dur;
+      k = k < 0 ? 0 : (k > 1 ? 1 : k);
+      const e = easeOut(k);
+      const fromX = cx + p.sx * W * 0.75;
+      const fromY = H*0.5 + p.sy * H * 0.6;
+      const x = fromX + (tx - fromX) * e;
+      const y = fromY + (ty - fromY) * e;
+
+      // 闪得更凶：快、深，一颗一颗地明暗
+      const twinkle = 0.20 + 0.80*Math.pow(0.5+0.5*Math.sin(now*0.0055*p.sp + p.ph), 1.6);
+      const fog = 0.52 + 0.48*((depth+1)/2);
+      const a = twinkle * fog * (0.35 + 0.65*e);
+      const size = p.s * (0.92 + 0.55*((depth+1)/2));
+
+      // 外层光晕
+      ctx.beginPath();
+      ctx.fillStyle = `rgba(${tr},${tg},${tb},${a*0.30})`;
+      ctx.arc(x,y,size*4.2,0,Math.PI*2);
+      ctx.fill();
+
+      // 中层亮晕
+      ctx.beginPath();
+      ctx.fillStyle = `rgba(${tr},${tg},${tb},${a*0.55})`;
+      ctx.arc(x,y,size*1.9,0,Math.PI*2);
+      ctx.fill();
+
+      // 核心亮点
+      ctx.beginPath();
+      ctx.fillStyle = `rgba(255,255,255,${Math.min(1, a*1.25)})`;
+      ctx.arc(x,y,size*0.95,0,Math.PI*2);
+      ctx.fill();
+    }
+
+    // 入场飞入的散点（聚拢时最亮）
+    for(let i=0;i<flies.length;i++){
+      const f = flies[i];
+      let k = (intro - f.delay) / f.dur;
+      if(k < 0 || k > 1) continue;
+      const e = easeInOut(k);
+      const fx = cx + f.sx * W * 0.75;
+      const fy = H*0.5 + f.sy * H * 0.6;
+      const x = fx + (cx - fx) * e;
+      const y = fy + (baseY - treeH*0.4 - fy) * e;
+      const a = Math.sin(k*Math.PI) * 0.85;
+      ctx.beginPath();
+      ctx.fillStyle = `rgba(255,255,255,${a})`;
+      ctx.arc(x,y,f.s*0.9,0,Math.PI*2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.fillStyle = `rgba(${tr},${tg},${tb},${a*0.25})`;
+      ctx.arc(x,y,f.s*3.2,0,Math.PI*2);
+      ctx.fill();
+    }
+
+    // 树顶星芒（入场后慢慢亮起）
+    const starIn = Math.max(0, Math.min(1, (intro - 1.0)/1.2));
+    const topY = baseY - treeH;
+    const starPulse = (0.75 + 0.25*Math.sin(now*0.0022)) * starIn;
+    if(starIn > 0){
+      ctx.save();
+      ctx.translate(cx, topY);
+      const halo = ctx.createRadialGradient(0,0,0,0,0,W*0.20);
+      halo.addColorStop(0,`rgba(255,255,255,${0.55*starPulse})`);
+      halo.addColorStop(0.18,`rgba(200,225,255,${0.20*starPulse})`);
+      halo.addColorStop(1,'rgba(160,200,255,0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath(); ctx.arc(0,0,W*0.20,0,Math.PI*2); ctx.fill();
+
+      ctx.strokeStyle = `rgba(255,255,255,${0.85*starPulse})`;
+      for(let k=0;k<4;k++){
+        const len = (k%2===0 ? treeH*0.16 : treeH*0.09) * (0.85+0.15*Math.sin(now*0.003+k));
+        const a2 = k*Math.PI/2 + Math.PI/4;
+        ctx.beginPath();
+        ctx.moveTo(0,0);
+        ctx.lineTo(Math.cos(a2)*len, Math.sin(a2)*len*0.55);
+        ctx.lineWidth = k%2===0?1.4:0.9;
+        ctx.stroke();
+      }
+      const core = ctx.createRadialGradient(0,0,0,0,0,10);
+      core.addColorStop(0,'#ffffff');
+      core.addColorStop(0.5,'rgba(255,255,255,0.75)');
+      core.addColorStop(1,'rgba(255,255,255,0)');
+      ctx.fillStyle = core;
+      ctx.beginPath(); ctx.arc(0,0,10,0,Math.PI*2); ctx.fill();
+      ctx.restore();
+    }
+
+    // 头顶横向光环（粉）
+    ctx.save();
+    ctx.translate(cx, topY + treeH*0.07);
+    for(let i=0;i<4;i++){
+      const rad = treeW*(1.05 + i*0.13);
+      const a = (0.26 - i*0.05) * starIn;
+      ctx.beginPath();
+      ctx.ellipse(0,0,rad,rad*0.26,0,0,Math.PI*2);
+      ctx.strokeStyle = `rgba(${rr},${rg},${rb},${Math.max(a,0)})`;
+      ctx.lineWidth = i===0?1.5:0.8;
+      ctx.stroke();
+    }
+    for(let i=0;i<40;i++){
+      const ang = i/40*Math.PI*2 + rot*1.5;
+      const rad = treeW*1.05;
+      const x = Math.cos(ang)*rad, y = Math.sin(ang)*rad*0.26;
+      const a = (0.28 + 0.55*Math.max(0, Math.sin(ang+rot*2))) * starIn;
+      ctx.beginPath();
+      ctx.fillStyle = `rgba(255,215,238,${a})`;
+      ctx.arc(x,y,1.2,0,Math.PI*2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 地面上四散的光点
+    if(groundDots.length === 0){
+      for(let i=0;i<900;i++){
+        const ang = Math.random()*Math.PI*2;
+        const dist = Math.pow(Math.random(), 0.55);   // 越近越密
+        groundDots.push({
+          a: ang,
+          d: dist,
+          s: 0.35 + Math.random()*0.9,
+          ph: Math.random()*Math.PI*2,
+          sp: 0.5 + Math.random()*1.4
+        });
+      }
+    }
+    for(let i=0;i<groundDots.length;i++){
+      const g2 = groundDots[i];
+      const rad = treeW*0.55 + g2.d * treeW * 2.4;
+      const gx = cx + Math.cos(g2.a) * rad;
+      const gy = baseY + treeH*0.02 + Math.sin(g2.a) * rad * tilt;
+      const fadeOut = 1 - g2.d*0.75;
+      const tw = 0.25 + 0.75*Math.pow(0.5+0.5*Math.sin(now*0.0045*g2.sp + g2.ph), 1.7);
+      const a = tw * fadeOut * 0.95;
+      const sz = g2.s * (1.1 - g2.d*0.35) * 1.15;
+      ctx.beginPath();
+      ctx.fillStyle = `rgba(${rr},${rg},${rb},${a*0.28})`;
+      ctx.arc(gx,gy,sz*3.8,0,Math.PI*2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.fillStyle = `rgba(255,255,255,${Math.min(1,a*1.15)})`;
+      ctx.arc(gx,gy,sz,0,Math.PI*2);
+      ctx.fill();
+    }
+
+    // 星尘飘散
+    for(let i=0;i<dust.length;i++){
+      const d = dust[i];
+      d.y -= d.vy * dt * 4;
+      if(d.y < -0.05){ d.y = 1.05; d.x = Math.random(); }
+      const a = 0.22 + 0.55*(0.5+0.5*Math.sin(now*0.0012*d.sp*3 + d.ph));
+      ctx.beginPath();
+      ctx.fillStyle = `rgba(200,222,255,${a*0.75})`;
+      ctx.arc(d.x*W, d.y*H, d.s, 0, Math.PI*2);
+      ctx.fill();
+    }
+
+    requestAnimationFrame(draw);
+  }
+
+  resize();
+  requestAnimationFrame(draw);
+
+  const btns = [document.getElementById('b1'),document.getElementById('b2'),document.getElementById('b3')];
+  btns.forEach((b,i)=>{
+    b.addEventListener('click',()=>{
+      scheme = SCHEMES[i];
+      btns.forEach(x=>x.classList.remove('on'));
+      b.classList.add('on');
+    });
+  });
+
+  document.getElementById('b4').addEventListener('click',()=>{
+    t0 = performance.now();
+    giftEl.classList.remove('show');
+    setTimeout(()=>giftEl.classList.add('show'), 2200);
+  });
+})();
+</script>
+</body>
+</html>
